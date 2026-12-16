@@ -10,7 +10,7 @@ Requires (env):
 - BQ_DATASET (defaults to 'htan2_medallion_bronze')
 
 Authors: Dar'ya Pozhidayeva
-Updated: 11-06-2026
+Updated: 12-15-2026
 """
 
 import os
@@ -287,7 +287,7 @@ def main() -> None:
         record_view_id_raw = str(record_view_id_raw).strip()
         if "." in record_view_id_raw:
             record_view_id, version_str = record_view_id_raw.split(".", 1)
-            version = int(version_str)
+            version = int(float(version_str))
         else:
             record_view_id = record_view_id_raw
             version = None
@@ -305,33 +305,34 @@ def main() -> None:
                 .reset_index(drop=True)
             )
 
-            validation_fh_id = getattr(record_set, "validation_file_handle_id", None)
+            try:
+                validation_df = record_set.get_detailed_validation_results()
+            except Exception as val_err:
+                print(f"Validation fetch error for {record_view_id_raw}: {val_err}")
+                validation_df = None
 
-            if not validation_fh_id:
-                print(f"RecordSet {record_view_id_raw} has no validationFileHandleId")
+            if validation_df is not None and not validation_df.empty:
+                validation_df = validation_df.rename(columns={
+                    "is_valid": "Validation_Passed",
+                    "validation_error_message": "Validation_Error_Message",
+                    "all_validation_messages": "All_Validation_Messages",
+                })
+                if "row_index" not in validation_df.columns:
+                    validation_df = validation_df.reset_index().rename(columns={"index": "row_index"})
+                if "Validation_Passed" in validation_df.columns:
+                    validation_df["Validation_Passed"] = validation_df["Validation_Passed"].astype(str)
+            else:
+                print(f"RecordSet {record_view_id_raw} has no validation results")
                 validation_df = pd.DataFrame(index=data_df.index)
                 validation_df["Validation_Passed"] = "False"
                 validation_df["Validation_Error_Message"] = "Files were not validated using the Curator"
-                validation_df["All_Validation_Messages"] = "Files are missing validationFileHandleId"
+                validation_df["All_Validation_Messages"] = "Validation results returned None"
                 validation_df = validation_df.reset_index().rename(columns={"index": "row_index"})
-            else:
-                validation_df = record_set.get_detailed_validation_results()
-                if validation_df is not None:
-                    validation_df = validation_df.rename(columns={
-                        "is_valid": "Validation_Passed",
-                        "validation_error_message": "Validation_Error_Message",
-                        "all_validation_messages": "All_Validation_Messages",
-                    })
-                    if "row_index" not in validation_df.columns:
-                        validation_df = validation_df.reset_index().rename(columns={"index": "row_index"})
-                else:
-                    validation_df = pd.DataFrame(index=data_df.index)
-                    validation_df["Validation_Passed"] = "False"
-                    validation_df["Validation_Error_Message"] = "Files were not validated using the Curator"
-                    validation_df["All_Validation_Messages"] = "Validation results returned None"
-                    validation_df = validation_df.reset_index().rename(columns={"index": "row_index"})
 
             data_df = data_df.reset_index().rename(columns={"index": "row_index"})
+            data_df["row_index"] = data_df["row_index"].astype(int)
+            validation_df["row_index"] = validation_df["row_index"].astype(int)
+
             merged_df = data_df.merge(validation_df, on="row_index", how="left")
 
             merged_df["HTAN_Center"] = row["HTAN_Center"]
